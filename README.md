@@ -146,7 +146,7 @@ The validation report records assumptions and provenance. Review it alongside th
 
 Open **Updates** for manual checks, release notes, download progress, reminder delay and the automatic-check setting. Automatic checks are enabled by default and run shortly after startup and periodically while the app is open.
 
-**Download and installation are separate actions.** Installation requires explicit confirmation and waits for report generation to finish. The updater verifies package/executable SHA-256 hashes and Windows executable identity. It retains the previous executable and attempts recovery if the new interface does not become ready after restart.
+**Download and installation are separate actions.** Installation requires explicit confirmation and waits for report generation to finish. The updater verifies package/executable SHA-256 hashes and Windows executable identity. It retains the previous executable and attempts recovery if the new interface does not become ready after restart. From 1.18.7 updates keep working after the repository moves to the TechSavageWorks organization on GitHub.
 
 Current builds are not Authenticode signed. Checksums verify integrity through the trusted release repository; they are not a code-signing certificate.
 

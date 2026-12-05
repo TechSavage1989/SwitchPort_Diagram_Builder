@@ -205,7 +205,7 @@ jobs:
   release:
     name: Publish verified GitHub release
     needs: [ui-checks, linux-checks, windows-build]
-    if: github.repository == 'TechSavage1989/SwitchPort_Diagram_Builder' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: (github.repository == 'TechSavage1989/SwitchPort_Diagram_Builder' || github.repository == 'TechSavageWorks/SwitchPort_Diagram_Builder') && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -224,7 +224,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: TechSavage1989/SwitchPort_Diagram_Builder
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           version="$(python3 -c 'import json;print(json.load(open("dist/update-manifest.json"))["version"])')"

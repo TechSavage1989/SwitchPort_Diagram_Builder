@@ -43,7 +43,10 @@ respects the current installed path. Published portable ZIPs are immutable.
 Package and executable hashes are calculated after all streams close, the ZIP
 is verified, and only then are final filenames exposed to release upload.
 
-The feed and manifest repository are fixed to this repository. Do not add
+The feed and manifest repository are fixed to this repository. The updater and
+release checks accept it under either the TechSavage1989 account or the
+TechSavageWorks organization it is moving to; feed and manifest URLs stay on the
+original owner, which GitHub redirects after the move. Do not add
 tokens, credentials, arbitrary executable URLs or downloaded update scripts.
 If signing is introduced later, document and verify the publisher identity
 without weakening the existing hash, archive and startup checks.

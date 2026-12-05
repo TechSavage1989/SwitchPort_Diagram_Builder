@@ -223,6 +223,140 @@ static class UpdaterChecks
         Console.WriteLine("PASS stable-only discovery, release/asset agreement, rate-limit, cancellation and hostile URL handling.");
     }
 
+    // The repository is moving from the TechSavage1989 account to the TechSavageWorks organization. GitHub then
+    // redirects the original API request to /repositories/<id>/..., redirects original github.com release files to
+    // the new owner, and reports the new owner in release metadata. Manifests keep the URL written at release time.
+    const string MovedRepository = "TechSavageWorks/SwitchPort_Diagram_Builder";
+    const string MovedApi = "https://api.github.com/repositories/987654321/releases/latest";
+    static readonly string MovedReleaseBase = "https://github.com/" + MovedRepository + "/releases/download/" + Tag + "/";
+    static JsonObject MovedRelease(byte[] manifest)
+    {
+        var release = Release(manifest);
+        release["html_url"] = "https://github.com/" + MovedRepository + "/releases/tag/" + Tag;
+        foreach (var asset in release["assets"]!.AsArray())
+            asset!["browser_download_url"] = MovedReleaseBase + asset["name"]!.GetValue<string>();
+        return release;
+    }
+    static HttpResponseMessage Redirect(string location, HttpStatusCode code = HttpStatusCode.MovedPermanently)
+        => new(code) { Headers = { Location = new Uri(location) } };
+    static string[] Requested(FakeHandler handler) => handler.Requests.Select(uri => uri.AbsoluteUri).ToArray();
+
+    static async Task RepositoryMoveChecks()
+    {
+        foreach (string repository in new[] { Repository, MovedRepository })
+        {
+            UpdateProtocol.ValidateAssetUrl("https://github.com/" + repository + "/releases/download/" + Tag + "/" + PackageName, Tag, PackageName); checks++;
+            UpdateProtocol.ValidateReleaseUrl("https://github.com/" + repository + "/releases/tag/" + Tag, Tag); checks++;
+        }
+        foreach (string other in new[] { "evil/SwitchPort_Diagram_Builder", "TechSavageWorks/Other_Project", "TechSavageWorksX/SwitchPort_Diagram_Builder",
+                                          "techsavageworks/SwitchPort_Diagram_Builder", "TechSavageWorks/SwitchPort_Diagram_Builder/extra" })
+        {
+            Reject(() => UpdateProtocol.ValidateAssetUrl("https://github.com/" + other + "/releases/download/" + Tag + "/" + PackageName, Tag, PackageName), "asset owned by " + other);
+            Reject(() => UpdateProtocol.ValidateReleaseUrl("https://github.com/" + other + "/releases/tag/" + Tag, Tag), "release page owned by " + other);
+        }
+        foreach (string allowed in new[] { Api, MovedApi, "https://api.github.com/repos/" + MovedRepository + "/releases/latest" })
+            Check(UpdateProtocol.IsLatestReleaseRequest(new Uri(allowed)), "Accept latest-release API request " + allowed);
+        foreach (string refused in new[]
+        {
+            "https://api.github.com/repos/evil/SwitchPort_Diagram_Builder/releases/latest",
+            "https://api.github.com/repos/TechSavageWorks/Other_Project/releases/latest",
+            "https://api.github.com/repositories/abc/releases/latest",
+            "https://api.github.com/repositories/0/releases/latest",
+            "https://api.github.com/repositories/987654321/releases",
+            "https://api.github.com/repositories/987654321/releases/latest/assets",
+            "https://api.github.com/repositories/987654321/releases/latest?per_page=1",
+            "http://api.github.com/repositories/987654321/releases/latest",
+            "https://api.github.com:8443/repositories/987654321/releases/latest",
+            "https://user@api.github.com/repositories/987654321/releases/latest",
+            "https://example.com/repositories/987654321/releases/latest",
+            "https://github.com/" + MovedRepository + "/releases/latest"
+        })
+            Check(!UpdateProtocol.IsLatestReleaseRequest(new Uri(refused)), "Reject latest-release API redirect " + refused);
+
+        // Discovery after the move: the original API URL redirects, metadata names the new owner, and the manifest
+        // written before the move still names the original owner. Also the reverse, for releases made after the move.
+        var original = Manifest();
+        var movedManifest = Manifest(); movedManifest["package"]!["url"] = MovedReleaseBase + PackageName;
+        foreach (var (location, manifestJson) in new[] { (MovedApi, original), ("https://api.github.com/repos/" + MovedRepository + "/releases/latest", original), (MovedApi, movedManifest) })
+        {
+            byte[] manifest = Bytes(manifestJson); var moved = MovedRelease(manifest);
+            using var handler = new FakeHandler((request, _) => Task.FromResult(
+                request.RequestUri!.AbsoluteUri == Api ? Redirect(location) :
+                request.RequestUri.AbsoluteUri == location ? Response(Bytes(moved)) : Response(manifest)));
+            using var http = new HttpClient(handler);
+            var offer = await new UpdateService(http).CheckAsync(new Version(1, 11, 3));
+            Check(offer != null && offer.Version == new Version(1, 12, 0), "A moved repository's stable release must still be offered via " + location);
+            Check(offer!.ReleaseUrl.AbsoluteUri == "https://github.com/" + MovedRepository + "/releases/tag/" + Tag, "Offer must keep the new owner's release page.");
+            Check(Requested(handler).SequenceEqual(new[] { Api, location, MovedReleaseBase + "update-manifest.json" }), "Moved discovery must follow only the approved API redirect.");
+        }
+        {
+            byte[] manifest = Bytes(movedManifest);
+            using var handler = Feed(Release(manifest), manifest);
+            using var http = new HttpClient(handler);
+            var offer = await new UpdateService(http).CheckAsync(new Version(1, 11, 3));
+            Check(offer != null && offer.PackageUrl.AbsoluteUri == MovedReleaseBase + PackageName, "A new-owner manifest must match original-owner metadata for the same file.");
+        }
+        foreach (string location in new[] { "https://api.github.com/repos/evil/SwitchPort_Diagram_Builder/releases/latest",
+                                            "https://api.github.com/repositories/987654321/releases/latest?redirect=1",
+                                            "https://example.com/repositories/987654321/releases/latest" })
+        {
+            byte[] manifest = Bytes(Manifest());
+            using var handler = new FakeHandler((request, _) => Task.FromResult(request.RequestUri!.AbsoluteUri == Api ? Redirect(location) : Response(Bytes(MovedRelease(manifest)))));
+            using var http = new HttpClient(handler);
+            await RejectAsync(async () => await new UpdateService(http).CheckAsync(new Version(1, 11, 3)), "API redirect to " + location);
+            Check(handler.Requests.Count == 1, "An unapproved API redirect must not be followed.");
+        }
+        var hostile = new List<(string Name, Action<JsonObject> Change)>
+        {
+            ("moved package owned by another account", release => release["assets"]![1]!["browser_download_url"] = "https://github.com/evil/SwitchPort_Diagram_Builder/releases/download/" + Tag + "/" + PackageName),
+            ("moved manifest owned by another account", release => release["assets"]![0]!["browser_download_url"] = "https://github.com/evil/SwitchPort_Diagram_Builder/releases/download/" + Tag + "/update-manifest.json"),
+            ("moved release page owned by another account", release => release["html_url"] = "https://github.com/evil/SwitchPort_Diagram_Builder/releases/tag/" + Tag),
+            ("moved package from another release", release => release["assets"]![1]!["browser_download_url"] = "https://github.com/" + MovedRepository + "/releases/download/v1.11.0/" + PackageName)
+        };
+        foreach (var attack in hostile)
+        {
+            byte[] manifest = Bytes(Manifest()); var release = MovedRelease(manifest); attack.Change(release);
+            using var handler = new FakeHandler((request, _) => Task.FromResult(request.RequestUri!.AbsoluteUri == Api ? Redirect(MovedApi) :
+                request.RequestUri.AbsoluteUri == MovedApi ? Response(Bytes(release)) : Response(manifest)));
+            using var http = new HttpClient(handler);
+            await RejectAsync(async () => await new UpdateService(http).CheckAsync(new Version(1, 11, 3)), attack.Name);
+            Check(handler.Requests.All(uri => !uri.AbsolutePath.StartsWith("/evil/", StringComparison.Ordinal)), "Reject another owner's URLs before requesting them.");
+        }
+
+        // Download after the move: github.com redirects the original owner's file to the new owner's, then to signed storage.
+        string zip = MakeZip(Entries()); byte[] bytes = File.ReadAllBytes(zip); var movedOffer = Offer(zip);
+        UpdateService.ValidateOffer(movedOffer with { ReleaseUrl = new Uri("https://github.com/" + MovedRepository + "/releases/tag/" + Tag), PackageUrl = new Uri(MovedReleaseBase + PackageName) }); checks++;
+        Reject(() => UpdateService.ValidateOffer(movedOffer with { PackageUrl = new Uri("https://github.com/evil/SwitchPort_Diagram_Builder/releases/download/" + Tag + "/" + PackageName) }), "offer package owned by another account");
+        const string Signed = "https://release-assets.githubusercontent.com/github-production-release-asset/987654321/package";
+        using (var handler = new FakeHandler((request, _) => Task.FromResult(
+            request.RequestUri!.AbsoluteUri == ReleaseBase + PackageName ? Redirect(MovedReleaseBase + PackageName) :
+            request.RequestUri.AbsoluteUri == MovedReleaseBase + PackageName ? Redirect(Signed, HttpStatusCode.Found) : Response(bytes))))
+        using (var http = new HttpClient(handler))
+        {
+            string message = "";
+            // The fixture payload is not a Windows executable, so staging stops at executable validation after the download.
+            try { await new UpdateService(http).DownloadAsync(movedOffer, StageRoot()); }
+            catch (Exception ex) { message = ex.Message; }
+            Check(!message.Contains("unapproved host", StringComparison.Ordinal), "The moved repository's release redirect must be followed: " + message);
+            Check(Requested(handler).SequenceEqual(new[] { ReleaseBase + PackageName, MovedReleaseBase + PackageName, Signed }), "Download must follow original owner, new owner, then signed storage.");
+        }
+        foreach (string location in new[]
+        {
+            "https://github.com/evil/SwitchPort_Diagram_Builder/releases/download/" + Tag + "/" + PackageName,
+            MovedReleaseBase + "other.zip",
+            "https://github.com/" + MovedRepository + "/releases/download/v1.11.0/" + PackageName,
+            MovedReleaseBase + PackageName + "?redirect=1",
+            "http://github.com/" + MovedRepository + "/releases/download/" + Tag + "/" + PackageName
+        })
+        {
+            using var handler = new FakeHandler((request, _) => Task.FromResult(request.RequestUri!.AbsoluteUri == ReleaseBase + PackageName ? Redirect(location) : Response(bytes)));
+            using var http = new HttpClient(handler);
+            await RejectAsync(async () => await new UpdateService(http).DownloadAsync(movedOffer, StageRoot()), "download redirect to " + location);
+            Check(handler.Requests.Count == 1, "An unapproved download redirect must not be followed: " + location);
+        }
+        Console.WriteLine("PASS repository move: original and TechSavageWorks owners, /repositories/<id> API redirect, owner-agnostic manifest match and other owners rejected.");
+    }
+
     static string MakeZip(List<(string Name, byte[] Data, int? Attributes)> entries)
     {
         string path = Path.Combine(Root, Guid.NewGuid().ToString("N") + ".zip");
@@ -570,6 +704,7 @@ static class UpdaterChecks
             await NetworkChecks();
             ZipChecks();
             await DownloadFailureChecks();
+            await RepositoryMoveChecks();
             TransactionChecks();
             if (args.Length == 2 && args[0] == "--release-dir") await RealRelease(args[1]);
             else if (args.Length != 0) throw new ArgumentException("Usage: UpdaterChecks [--release-dir <packaged release directory>]");

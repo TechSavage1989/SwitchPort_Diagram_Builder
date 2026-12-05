@@ -16,6 +16,10 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 REPOSITORY = "TechSavage1989/SwitchPort_Diagram_Builder"
+# Manifests keep the original owner's URLs, which GitHub redirects after the move to the
+# TechSavageWorks organization. GitHub's own release metadata may report either owner.
+REPOSITORY_NAME = REPOSITORY.split("/", 1)[1]
+REPOSITORY_OWNERS = ("TechSavage1989", "TechSavageWorks")
 PRODUCT = "SwitchportDiagramBuilder"
 EXECUTABLE = PRODUCT + ".exe"
 ZIP_MEMBERS = frozenset((EXECUTABLE, "READ_ME.txt", "SHA256SUMS.txt", "UPDATE_INFO.txt"))

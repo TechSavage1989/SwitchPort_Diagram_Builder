@@ -169,14 +169,49 @@ class PackageChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Portable executable checksum"):
             package.verify_release(self.output)
 
-    def receipt(self, draft=True):
+    def receipt(self, draft=True, owner="TechSavage1989"):
         manifest = self.create()
         return {"tag_name": "v1.12.0", "prerelease": False, "draft": draft,
-                "html_url": "https://github.com/TechSavage1989/SwitchPort_Diagram_Builder/releases/tag/v1.12.0",
+                "html_url": f"https://github.com/{owner}/SwitchPort_Diagram_Builder/releases/tag/v1.12.0",
                 "assets": [{"name": path.name, "state": "uploaded", "size": path.stat().st_size,
                     "digest": "sha256:" + package.sha256(path), "browser_download_url":
-                    "https://github.com/TechSavage1989/SwitchPort_Diagram_Builder/releases/"
+                    f"https://github.com/{owner}/SwitchPort_Diagram_Builder/releases/"
                     "download/v1.12.0/" + path.name} for path in self.output.iterdir()]}
+
+    def test_receipts_after_move_to_organization_are_accepted(self):
+        receipt = self.receipt(owner="TechSavageWorks")
+        verify_receipt(self.output, receipt, True)
+        receipt["draft"] = False
+        verify_receipt(self.output, receipt, False)
+        # The manifest written into the release keeps the original owner's redirecting URL.
+        manifest = json.loads((self.output / "update-manifest.json").read_text())
+        self.assertTrue(manifest["package"]["url"].startswith(
+            "https://github.com/TechSavage1989/SwitchPort_Diagram_Builder/releases/download/"))
+
+    def test_pending_draft_after_move_is_accepted(self):
+        receipt = self.receipt(owner="TechSavageWorks")
+        pending = "untagged-" + "0123456789abcdef0123"
+        receipt["html_url"] = receipt["html_url"].replace("/v1.12.0", "/" + pending)
+        for asset in receipt["assets"]:
+            asset["browser_download_url"] = asset["browser_download_url"].replace("/v1.12.0/", "/" + pending + "/")
+        verify_receipt(self.output, receipt, True)
+
+    def test_receipt_from_another_owner_is_rejected(self):
+        receipt = self.receipt(owner="TechSavageWorks")
+        hostile = json.loads(json.dumps(receipt).replace("TechSavageWorks", "evil"))
+        with self.assertRaisesRegex(ValueError, "release URL is outside"):
+            verify_receipt(self.output, hostile, True)
+        receipt["assets"][0]["browser_download_url"] = receipt["assets"][0]["browser_download_url"].replace(
+            "TechSavageWorks", "evil")
+        with self.assertRaisesRegex(ValueError, "outside the canonical release"):
+            verify_receipt(self.output, receipt, True)
+
+    def test_receipt_mixing_owners_is_rejected(self):
+        receipt = self.receipt(owner="TechSavageWorks")
+        receipt["assets"][0]["browser_download_url"] = receipt["assets"][0]["browser_download_url"].replace(
+            "TechSavageWorks", "TechSavage1989")
+        with self.assertRaisesRegex(ValueError, "outside the canonical release"):
+            verify_receipt(self.output, receipt, True)
 
     def test_complete_draft_and_published_receipts_are_accepted(self):
         receipt = self.receipt()

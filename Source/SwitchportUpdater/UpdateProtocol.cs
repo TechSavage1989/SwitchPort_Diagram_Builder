@@ -26,7 +26,14 @@ public sealed record ReleaseInfo(Version Version,string Tag,string Notes,Uri Rel
 /// <summary>The only release channel accepted by the installed application.</summary>
 public static class UpdateProtocol
 {
-    public const string Repository="TechSavage1989/SwitchPort_Diagram_Builder";
+    public const string Repository=RepositoryOwner+"/"+RepositoryName;
+    public const string RepositoryOwner="TechSavage1989";
+    public const string RepositoryName="SwitchPort_Diagram_Builder";
+    /// <summary>
+    /// Accounts allowed to own this repository's releases: the original account and the organization it moves to.
+    /// GitHub redirects the original owner's URLs after the transfer and reports the new owner in release metadata.
+    /// </summary>
+    public static readonly IReadOnlyList<string> RepositoryOwners=new[]{RepositoryOwner,"TechSavageWorks"};
     public const string DisplayName="Switchport Diagram Builder";
     public const string Product="SwitchportDiagramBuilder";
     public const string ExecutableName="SwitchportDiagramBuilder.exe";
@@ -56,8 +63,8 @@ public static class UpdateProtocol
         if(!Uri.TryCreate(value,UriKind.Absolute,out var uri)||!IsHttps(uri)||
             !uri.Host.Equals("github.com",StringComparison.OrdinalIgnoreCase)||uri.Query.Length!=0||uri.Fragment.Length!=0)
             throw new UpdateException("The update asset URL is not an approved GitHub release URL.");
-        string expected="/"+Repository+"/releases/download/"+Uri.EscapeDataString(tag)+"/"+Uri.EscapeDataString(assetName);
-        if(!uri.AbsolutePath.Equals(expected,StringComparison.Ordinal))
+        string expected="/releases/download/"+Uri.EscapeDataString(tag)+"/"+Uri.EscapeDataString(assetName);
+        if(!string.Equals(RepositoryRelativePath(uri),expected,StringComparison.Ordinal))
             throw new UpdateException("The update asset belongs to a different repository, release or filename.");
         return uri;
     }
@@ -66,9 +73,45 @@ public static class UpdateProtocol
     {
         if(!Uri.TryCreate(value,UriKind.Absolute,out var uri)||!IsHttps(uri)||
             !uri.Host.Equals("github.com",StringComparison.OrdinalIgnoreCase)||uri.Query.Length!=0||uri.Fragment.Length!=0||
-            uri.AbsolutePath!="/"+Repository+"/releases/tag/"+Uri.EscapeDataString(tag))
+            !string.Equals(RepositoryRelativePath(uri),"/releases/tag/"+Uri.EscapeDataString(tag),StringComparison.Ordinal))
             throw new UpdateException("The release page belongs to a different repository or release.");
         return uri;
+    }
+
+    /// <summary>The path after /owner/repository for an approved owner of this repository, or null.</summary>
+    public static string? RepositoryRelativePath(Uri uri)
+    {
+        foreach(string owner in RepositoryOwners)
+        {
+            string prefix="/"+owner+"/"+RepositoryName+"/";
+            if(uri.AbsolutePath.StartsWith(prefix,StringComparison.Ordinal))return uri.AbsolutePath[(prefix.Length-1)..];
+        }
+        return null;
+    }
+
+    /// <summary>True when both validated github.com URLs name the same release file, whichever approved owner they use.</summary>
+    public static bool SameReleaseFile(Uri first,Uri second)
+    {
+        if(!IsHttps(first)||!IsHttps(second)||!first.Host.Equals("github.com",StringComparison.OrdinalIgnoreCase)||
+            !second.Host.Equals("github.com",StringComparison.OrdinalIgnoreCase)||first.Query.Length!=0||first.Fragment.Length!=0||
+            second.Query.Length!=0||second.Fragment.Length!=0)return false;
+        string? path=RepositoryRelativePath(first);
+        return path!=null&&path.StartsWith("/releases/download/",StringComparison.Ordinal)&&string.Equals(path,RepositoryRelativePath(second),StringComparison.Ordinal);
+    }
+
+    static readonly Regex RepositoryIdLatestRelease=new(@"\A/repositories/[1-9][0-9]{0,19}/releases/latest\z",RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// The latest-release API request, or the redirect GitHub returns for it after a transfer:
+    /// /repositories/&lt;id&gt;/releases/latest or the approved new owner's /repos/ path, on api.github.com only.
+    /// </summary>
+    public static bool IsLatestReleaseRequest(Uri uri)
+    {
+        if(uri==LatestReleaseUrl)return true;
+        if(!IsHttps(uri)||!uri.Host.Equals("api.github.com",StringComparison.OrdinalIgnoreCase)||uri.Query.Length!=0||uri.Fragment.Length!=0)
+            return false;
+        if(RepositoryIdLatestRelease.IsMatch(uri.AbsolutePath))return true;
+        return RepositoryOwners.Any(owner=>uri.AbsolutePath.Equals("/repos/"+owner+"/"+RepositoryName+"/releases/latest",StringComparison.Ordinal));
     }
 
     public static bool IsHttps(Uri uri)=>uri.IsAbsoluteUri&&uri.Scheme==Uri.UriSchemeHttps&&uri.IsDefaultPort&&uri.UserInfo.Length==0;
