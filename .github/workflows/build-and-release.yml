@@ -14,6 +14,14 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  route:
+    # Shared routing: idle SERVER2025 runners first, GitHub-hosted otherwise.
+    uses: TechSavageWorks/.github/.github/workflows/pick-runners.yml@main
+    with:
+      jobs: windows-build
+      hosted-only: windows-build
+      use-server: ${{ vars.USE_SERVER2025 }}
+    secrets: inherit
   ui-checks:
     name: Embedded update and configuration controls
     runs-on: ubuntu-latest
@@ -157,8 +165,9 @@ jobs:
           retention-days: 7
 
   windows-build:
+    needs: route
     name: Windows build and real updater process checks
-    runs-on: ${{ vars.USE_SERVER2025 == 'true' && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","Windows","server2025"]') || 'windows-latest' }}
+    runs-on: ${{ fromJSON(needs.route.outputs.runners)['windows-build'] }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
