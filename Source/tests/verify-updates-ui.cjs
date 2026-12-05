@@ -39,6 +39,9 @@ const path=require('path'),assert=require('assert');
   assert(!(await page.locator('#downloadUpdate').isDisabled()));assert(await page.locator('#installUpdate').isHidden());
   assert.equal((await messages('updateDownload')).length,0);assert.equal((await messages('updateInstall')).length,0);
   await page.click('#reviewUpdate');assert.equal((await last('updateReview')).action,'updateReview');
+  // After the repository moves to the TechSavageWorks organization, release pages name the new owner.
+  await update({...available,releaseUrl:'https://github.com/TechSavageWorks/SwitchPort_Diagram_Builder/releases/tag/v1.12.1'});
+  assert(await page.locator('#reviewUpdate').isVisible());await page.click('#reviewUpdate');assert.equal((await messages('updateReview')).length,2);
   await page.locator('#autoUpdates').uncheck();assert.deepEqual(await last('updatePreference'),{action:'updatePreference',enabled:false});
   await update({...available,automaticChecks:false});assert(!(await page.locator('#autoUpdates').isChecked()));
   await page.locator('#autoUpdates').check();assert.deepEqual(await last('updatePreference'),{action:'updatePreference',enabled:true});

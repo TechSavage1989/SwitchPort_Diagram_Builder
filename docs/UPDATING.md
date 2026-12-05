@@ -24,7 +24,10 @@ preferences remain in their existing locations.
 ## Verification and recovery
 
 The feed is the stable GitHub Releases channel for
-TechSavage1989/SwitchPort_Diagram_Builder. The updater accepts newer stable
+TechSavage1989/SwitchPort_Diagram_Builder. From 1.18.7 the updater also accepts
+the same repository after its move to the TechSavageWorks organization
+(TechSavageWorks/SwitchPort_Diagram_Builder) and follows GitHub's redirects from
+the original address; no other account is accepted. The updater accepts newer stable
 versions and validates their release metadata, expected repository URLs,
 package SHA-256, executable SHA-256, executable format and product/version
 metadata. Unsafe or unexpected archive entries and incomplete downloads fail

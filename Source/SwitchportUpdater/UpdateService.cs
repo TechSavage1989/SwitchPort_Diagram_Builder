@@ -32,7 +32,9 @@ public sealed class UpdateService : IDisposable
             byte[] manifestBytes=await ReadBoundedAsync(manifestResponse,UpdateProtocol.MaximumManifestBytes,release.ManifestAsset.Size,deadline.Token).ConfigureAwait(false);
             var manifest=UpdateManifest.Parse(manifestBytes,release.Tag);
             var asset=release.Assets.Single(a=>a.Name==manifest.PackageName);
-            if(asset.Url!=manifest.PackageUrl||asset.Size!=manifest.PackageSize)
+            // The manifest keeps the URL written at release time; after the repository moves, GitHub reports the
+            // same release file under the new owner, so compare the file rather than the owner segment.
+            if(!UpdateProtocol.SameReleaseFile(asset.Url,manifest.PackageUrl)||asset.Size!=manifest.PackageSize)
                 throw new UpdateException("The manifest package does not match the published GitHub release asset.");
             return manifest.ToOffer(release.Notes,release.ReleaseUrl);
         }
@@ -132,8 +134,10 @@ public sealed class UpdateService : IDisposable
     static bool AllowedRequest(Uri uri,Uri initial,bool api)
     {
         if(!UpdateProtocol.IsHttps(uri))return false;
-        if(api)return uri==UpdateProtocol.LatestReleaseUrl;
+        if(api)return UpdateProtocol.IsLatestReleaseRequest(uri);
         if(uri==initial)return true;
+        // After the repository moves, github.com redirects the original owner's release file to the new owner's.
+        if(UpdateProtocol.SameReleaseFile(uri,initial))return true;
         // GitHub uses short-lived signed URLs on these exact hosts for release assets.
         return uri.Host.Equals("release-assets.githubusercontent.com",StringComparison.OrdinalIgnoreCase)||
             uri.Host.Equals("objects.githubusercontent.com",StringComparison.OrdinalIgnoreCase);
