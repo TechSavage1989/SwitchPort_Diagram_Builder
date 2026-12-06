@@ -572,3 +572,5 @@ checking concurrent main changes. Existing main release gates verify all jobs,
 package assets and publish a new immutable version. After release, confirm tag/main
 commit, latest feed, all downloaded public asset digests, package contents and
 Windows executable identity. Do not replace old releases or change access.
+
+README moved to the shared showcase layout on Dec 6 2026 (docs/images/logo.png is a 256 px copy of Source/Branding/Switchport_Diagram_Builder_Icon.png). Docs-only, no version bump.
